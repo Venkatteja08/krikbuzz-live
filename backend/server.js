@@ -51,16 +51,7 @@ app.get("/api/health", async (req, res) => {
 });
 
 // NEW: Temporary endpoint for testing proxy configuration
-app.get("/api/check-ip", (req, res) => {
 
-    res.json({
-        ip: req.ip,
-        ips: req.ips,
-        forwardedFor: req.headers["x-forwarded-for"],
-        remoteAddress: req.socket.remoteAddress
-    });
-
-});
 
 app.use("/api/auth", authRoutes);
 
