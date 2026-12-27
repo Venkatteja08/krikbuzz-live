@@ -23,7 +23,7 @@ const app = express();
 
 // NEW: Trust one proxy hop in production
 if (process.env.NODE_ENV === "production") {
-    app.set("trust proxy", 1);
+    app.set("trust proxy", 3);
 }
 
 const server = http.createServer(app);
