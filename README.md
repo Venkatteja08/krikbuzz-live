@@ -135,31 +135,136 @@ The AI receives context from stored match and delivery data and is instructed no
 | Backend Hosting | Render |
 | Version Control | Git, GitHub |
 
+
 ## System Architecture
+
+Krikbuzz Live follows a modular monolithic architecture with a separately deployed frontend, backend and cloud database.
 
 ```mermaid
 flowchart TD
-    A[React Frontend] <-->|REST API| B[Express Backend]
-    A <-->|WebSocket| C[WebSocket Server]
 
-    B --> D[Controllers and Middleware]
-    D --> E[Business Logic Services]
+    U["Users - Fans and Administrators"]
 
-    F[Match Simulator] --> E
+    subgraph FE["Frontend - Vercel"]
+        R["React + Vite"]
+        UI["Scoreboard, Predictions, Leaderboard, Chat, Commentary, Ask AI"]
+        AC["Auth Context"]
+        WH["WebSocket Hook"]
 
-    E <-->|Transactions and Queries| G[(MongoDB Atlas)]
+        R --> UI
+        R --> AC
+        R --> WH
+    end
 
-    E --> C
+    U <--> R
 
-    F --> H[Commentary Queue]
+    subgraph BE["Backend - Render"]
 
-    H --> I[Groq AI API]
-    H --> G
-    H --> C
+        API["Express REST API"]
+        MW["Authentication, Authorization, Validation and Rate Limiting"]
+        CT["Controllers"]
 
-    D --> J[Ask AI and Moderation Services]
-    J --> I
+        WS["Native WebSocket Server"]
+
+        SIM["Match Simulator - 2.5s Interval"]
+        GEN["Ball Generator"]
+        MS["Match Service"]
+        PS["Prediction Service"]
+
+        CS["Commentary Queue and Service"]
+        AS["Ask AI Service"]
+        MOD["Chat Moderation Service"]
+
+        API --> MW --> CT
+
+        CT --> MS
+        CT --> PS
+        CT --> AS
+        CT --> MOD
+        CT --> SIM
+        CT -->|Chat Events| WS
+
+        SIM --> MS
+        MS --> GEN
+        MS --> PS
+
+        SIM -->|Ball Events| WS
+        SIM -->|Leaderboard Events| WS
+        SIM --> CS
+
+        CS -->|Commentary Events| WS
+    end
+
+    R <-->|HTTPS REST API| API
+    WH <-->|Secure WebSocket WSS| WS
+
+    subgraph DB["Database - MongoDB Atlas"]
+        USERS[("Users")]
+        MATCHES[("Matches")]
+        BALLS[("Balls")]
+        PRED[("Predictions")]
+        CHAT[("Chats")]
+    end
+
+    CT <--> USERS
+    CT <--> CHAT
+
+    MS <-->|Transactions| MATCHES
+    MS <-->|Transactions| BALLS
+
+    PS <--> PRED
+    PS --> BALLS
+    PS --> USERS
+
+    WS -->|Missed Ball Replay| BALLS
+    WS --> MATCHES
+
+    CS --> BALLS
+    AS --> MATCHES
+    AS --> BALLS
+
+    subgraph AI["Groq AI Platform"]
+        CM["Commentary Model - GPT OSS 20B"]
+        AM["Q&A Model - GPT OSS 120B"]
+        MM["Moderation Model - GPT OSS Safeguard 20B"]
+    end
+
+    CS <-->|Asynchronous AI Requests| CM
+    AS <-->|Grounded Match Context| AM
+    MOD <-->|Content Classification| MM
+
+    style FE fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e
+    style BE fill:#eef2ff,stroke:#6366f1,color:#312e81
+    style DB fill:#dcfce7,stroke:#16a34a,color:#14532d
+    style AI fill:#ffedd5,stroke:#ea580c,color:#7c2d12
 ```
+
+### Architecture Overview
+
+| Layer | Responsibility |
+|-------|----------------|
+| Frontend | User interface, authentication state and real-time updates |
+| REST API | Authentication, predictions, chat and AI requests |
+| WebSocket Server | Live broadcasting, reconnection and missed-ball replay |
+| Match Simulator | Continuous simulated cricket deliveries |
+| Service Layer | Business logic, scoring and prediction settlement |
+| MongoDB Atlas | Persistent storage, indexes and transactions |
+| Groq AI | Commentary, grounded Q&A and content moderation |
+
+### Architectural Design Decisions
+
+- **Hybrid communication:** REST APIs handle request-response operations, while WebSockets deliver real-time events.
+- **Modular monolith:** Controllers, services, models and middleware are separated by responsibility within one backend application.
+- **Transactional consistency:** MongoDB transactions maintain consistency between match state, ball history and prediction settlement.
+- **Sequence-based recovery:** Increasing delivery sequence numbers allow clients to recover missed balls after reconnection.
+- **Non-blocking AI:** Commentary generation runs asynchronously without delaying live score broadcasts.
+- **Graceful degradation:** Deterministic commentary is available when AI requests are unavailable or rate-limited.
+- **Independent deployment:** The frontend and backend are deployed separately on Vercel and Render.
+
+### Current Architecture Limitations
+
+The current implementation uses a single backend instance with an in-memory WebSocket connection registry. Redis Pub/Sub and distributed simulation coordination are future improvements for horizontal scaling.
+
 
 ## Match Simulation Workflow
 
@@ -578,6 +683,6 @@ MongoDB Atlas provides persistent cloud database storage and transaction support
 
 ## Author
 
-Venkat Teja
+Dumpati Venkat Teja
 
 Developed for the India AI Open — Full Stack Developer Build Track.
