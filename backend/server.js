@@ -21,6 +21,11 @@ dotenv.config();
 
 const app = express();
 
+// NEW: Trust one proxy hop in production
+if (process.env.NODE_ENV === "production") {
+    app.set("trust proxy", 1);
+}
+
 const server = http.createServer(app);
 
 const wss = initializeWebSocket(server);
@@ -37,40 +42,54 @@ app.use(cors({
 
 app.use(express.json());
 
-app.get("/api/health", async (req,res) => {
-    res.status(200).json({
-        status : "ok"
-    });
-})
+app.get("/api/health", async (req, res) => {
 
+    res.status(200).json({
+        status: "ok"
+    });
+
+});
+
+// NEW: Temporary endpoint for testing proxy configuration
+app.get("/api/check-ip", (req, res) => {
+
+    res.json({
+        ip: req.ip,
+        ips: req.ips,
+        forwardedFor: req.headers["x-forwarded-for"],
+        remoteAddress: req.socket.remoteAddress
+    });
+
+});
 
 app.use("/api/auth", authRoutes);
 
 app.use("/api/matches", matchRoutes);
 
-
-
-
-
 const PORT = process.env.PORT || 5000;
 
-
 const startServer = async () => {
+
     try {
+
         await connectDB();
-        
+
         await initalizeDemoMatch();
 
         server.listen(PORT, () => {
+
             console.log(`Server running on ${PORT}`);
 
             startMatchSimulator(wss);
-        })
 
-    }catch(err) {
+        });
+
+    } catch (err) {
+
         console.log("Startup failed:", err.message);
+
         process.exit(1);
     }
-}
+};
 
 startServer();
