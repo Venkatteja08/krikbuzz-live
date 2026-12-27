@@ -29,7 +29,8 @@ const moderateMessage = async (text) => {
 
     const response = await generateAIResponse(
         systemPrompt,
-        JSON.stringify({ text })
+        JSON.stringify({ text }),
+        process.env.GROQ_MODERATION_MODEL // NEW
     );
 
     const result = response.trim().toUpperCase();

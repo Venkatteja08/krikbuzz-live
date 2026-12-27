@@ -1,15 +1,38 @@
 const Ball = require("../models/Ball");
 
+const { WebSocket } = require("ws"); // NEW
+
 const { generateAIResponse } = require("./aiService");
 
 const { broadcastToMatch } = require("../websocket/socketServer");
 
 const BATCH_SIZE = 6;
-const MIN_REQUEST_INTERVAL = 15000;
+
+// CHANGED: Maximum one AI request every 20 minutes
+const MIN_REQUEST_INTERVAL = 20 * 60 * 1000;
+
+// NEW
+const RATE_LIMIT_COOLDOWN = 60 * 60 * 1000;
+const MAX_PENDING_BALLS = 24;
 
 let pendingBalls = [];
 let processing = false;
 let lastRequestTime = 0;
+
+// NEW
+let cooldownUntil = 0;
+
+// NEW: Check whether viewers are connected
+const hasActiveViewers = (wss, matchId) => {
+
+    return Array.from(wss.clients).some(client =>
+
+        client.readyState === WebSocket.OPEN &&
+        client.matchId === matchId &&
+        !client.isReplaying
+
+    );
+};
 
 const generateFallback = (ball) => {
 
@@ -18,11 +41,11 @@ const generateFallback = (ball) => {
     }
 
     if (ball.extraType === "wide") {
-        return "Wide ball. Extra run added.";
+        return `Wide ball. ${ball.extraRuns} extra run(s) added.`;
     }
 
     if (ball.extraType === "no-ball") {
-        return "No-ball. Extra run added.";
+        return `No-ball. ${ball.runs + ball.extraRuns} run(s) added.`;
     }
 
     if (ball.runs === 6) {
@@ -40,13 +63,59 @@ const generateFallback = (ball) => {
     return `${ball.runs} run(s) scored.`;
 };
 
+// NEW: Common function to save and broadcast commentary
+const saveCommentary = async (
+    wss,
+    ball,
+    commentary,
+    source
+) => {
+
+    try {
+
+        await Ball.updateOne(
+            {
+                matchId: ball.matchId,
+                seq: ball.seq
+            },
+            {
+                $set: { commentary }
+            }
+        );
+
+        broadcastToMatch(wss, ball.matchId, {
+
+            type: "commentary",
+            matchId: ball.matchId,
+            seq: ball.seq,
+            commentary,
+            source
+
+        });
+
+    } catch (error) {
+
+        console.error(
+            "Commentary save error:",
+            error.message
+        );
+    }
+};
+
+// NEW: Check whether AI generation is allowed
+const canUseAI = () => {
+
+    const now = Date.now();
+
+    return (
+        now >= cooldownUntil &&
+        now - lastRequestTime >= MIN_REQUEST_INTERVAL
+    );
+};
+
 const processCommentaryBatch = async () => {
 
     if (processing || pendingBalls.length < BATCH_SIZE) {
-        return;
-    }
-
-    if (Date.now() - lastRequestTime < MIN_REQUEST_INTERVAL) {
         return;
     }
 
@@ -54,9 +123,29 @@ const processCommentaryBatch = async () => {
 
     const batch = pendingBalls.splice(0, BATCH_SIZE);
 
-    lastRequestTime = Date.now();
-
     try {
+
+        // NEW: Check viewers again before calling AI
+        const viewersConnected = batch.some(({ wss, ball }) =>
+            hasActiveViewers(wss, ball.matchId)
+        );
+
+        if (!viewersConnected || !canUseAI()) {
+
+            for (const { wss, ball } of batch) {
+
+                await saveCommentary(
+                    wss,
+                    ball,
+                    generateFallback(ball),
+                    "fallback"
+                );
+            }
+
+            return;
+        }
+
+        lastRequestTime = Date.now();
 
         const ballData = batch.map(({ ball }) => ({
 
@@ -104,7 +193,8 @@ Do not include markdown or additional explanations.
 
             const response = await generateAIResponse(
                 systemPrompt,
-                JSON.stringify(ballData)
+                JSON.stringify(ballData),
+                process.env.GROQ_MODEL
             );
 
             const cleanedResponse = response
@@ -124,6 +214,18 @@ Do not include markdown or additional explanations.
                 "AI commentary batch error:",
                 error.message
             );
+
+            // NEW: Stop AI requests temporarily after 429
+            if (error.status === 429) {
+
+                cooldownUntil =
+                    Date.now() + RATE_LIMIT_COOLDOWN;
+
+                console.log(
+                    "AI commentary cooldown until:",
+                    new Date(cooldownUntil).toISOString()
+                );
+            }
 
             results = [];
         }
@@ -157,35 +259,12 @@ Do not include markdown or additional explanations.
                 ? "ai"
                 : "fallback";
 
-            try {
-
-                await Ball.updateOne(
-                    {
-                        matchId: ball.matchId,
-                        seq: ball.seq
-                    },
-                    {
-                        $set: { commentary }
-                    }
-                );
-
-                broadcastToMatch(wss, ball.matchId, {
-
-                    type: "commentary",
-                    matchId: ball.matchId,
-                    seq: ball.seq,
-                    commentary,
-                    source
-
-                });
-
-            } catch (error) {
-
-                console.error(
-                    "Commentary save error:",
-                    error.message
-                );
-            }
+            await saveCommentary(
+                wss,
+                ball,
+                commentary,
+                source
+            );
         }
 
         console.log(
@@ -199,6 +278,23 @@ Do not include markdown or additional explanations.
 };
 
 const queueCommentary = (wss, ball) => {
+
+    // NEW: Use fallback immediately when AI is unavailable
+    if (
+        !hasActiveViewers(wss, ball.matchId) ||
+        !canUseAI() ||
+        pendingBalls.length >= MAX_PENDING_BALLS
+    ) {
+
+        saveCommentary(
+            wss,
+            ball,
+            generateFallback(ball),
+            "fallback"
+        );
+
+        return;
+    }
 
     pendingBalls.push({ wss, ball });
 

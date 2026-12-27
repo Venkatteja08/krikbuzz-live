@@ -164,7 +164,8 @@ const askMatchQuestion = async (matchId, question) => {
         JSON.stringify({
             matchData: context,
             question
-        })
+        }),
+        process.env.GROQ_ASK_MODEL // NEW
     );
 
     return answer;

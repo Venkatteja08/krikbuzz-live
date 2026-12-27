@@ -4,7 +4,8 @@ let groq;
 
 const generateAIResponse = async (
     systemPrompt,
-    userPrompt
+    userPrompt,
+    model = process.env.GROQ_MODEL // NEW
 ) => {
 
     if (!groq) {
@@ -18,7 +19,7 @@ const generateAIResponse = async (
 
     const completion = await groq.chat.completions.create({
 
-        model: process.env.GROQ_MODEL,
+        model: model, // CHANGED
 
         messages: [
             {
@@ -31,7 +32,6 @@ const generateAIResponse = async (
             }
         ],
 
-        
         temperature: 0.2,
         reasoning_effort: "low",
         max_completion_tokens: 512
